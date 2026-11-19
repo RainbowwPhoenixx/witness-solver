@@ -3,7 +3,10 @@ use std::{
     fmt::Display,
     hash::Hash,
     ops::{Add, Deref, DerefMut, Sub},
+    vec,
 };
+
+use crate::smolpoly::BitmaskHelper;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub struct Pos {
@@ -740,63 +743,26 @@ impl Puzzle {
         let elit_count = ylops.iter().fold(0, |acc, ylop| acc + ylop.minos.len());
 
         // If the tile counts don't even match the area, don't bother doing anything else
-        if tile_count - elit_count != area.len() {
+        if tile_count - elit_count != area.len() && tile_count != elit_count {
             return false;
         }
 
-        let mut covering = HashMap::new();
-        for &pos in area {
-            covering.insert(pos, 0);
-        }
+        // A lot of this stuff could be precomputed and kept between calls, but that could be saved
+        // for the solver part instead of the naive implementation here part
+        let helper = BitmaskHelper::new(self.width as u8, self.height as u8);
 
-        self.can_tile(&polys, &ylops, &covering)
-    }
+        let smol_polys: Vec<_> = polys
+            .iter()
+            .map(|p| helper.make_poly(p.minos(), p.rotatable()))
+            .collect();
+        let smol_ylops: Vec<_> = ylops
+            .iter()
+            .map(|p| helper.make_poly(p.minos(), p.rotatable()))
+            .collect();
 
-    /// Try tiling the given polys and ylops in the given area
-    /// This implementation is heavily inspired from jbdarkid's solver
-    /// This is currently implemented using a perly recursive strategy
-    /// TODO: switch to backtracking to improve memory footprint
-    /// TODO: dont ignore ylops
-    /// TODO: try placing the bigger polys first
-    #[expect(
-        clippy::self_only_used_in_recursion,
-        reason = "tiling code is undergoing a rewrite"
-    )]
-    fn can_tile(&self, polys: &Vec<&Poly>, ylops: &Vec<&Poly>, area: &HashMap<Pos, i16>) -> bool {
-        // Insert stop condition(s) here
-        if polys.is_empty() && ylops.is_empty() {
-            return area.values().all(|&cover_count| cover_count == 1);
-        }
+        let checker = helper.make_checker(&area.iter().copied().collect::<Vec<_>>());
 
-        // Find a square that is not covered
-        let square = area.iter().find(|(_pos, value)| **value < 1).unwrap();
-
-        for (poly_idx, poly) in polys.iter().enumerate() {
-            // For every mino, attempt to place it at the selected square
-            for rotation in &poly.get_rotations() {
-                // For every rotation state of the poly
-                for center_mino in &rotation.minos {
-                    // Recurse if mino is fully contained within the area and
-                    // only covers squares with 0 or less minos on it
-                    if rotation.minos.iter().all(|mino|
-                        matches!(area.get(&(*square.0 + *mino - *center_mino)), Some(&cover_count) if cover_count < 1)
-                    ) {
-                        let mut new_area = area.clone();
-                        for mino in &rotation.minos {
-                            // TODO: increase cover count instead
-                            new_area.remove(&(*square.0 + *mino - *center_mino));
-                        }
-                        let mut new_polys = polys.clone();
-                        new_polys.swap_remove(poly_idx);
-                        if self.can_tile(&new_polys, ylops, &new_area) {
-                            return true;
-                        }
-                    }
-                }
-            }
-        }
-
-        false
+        checker.check(&smol_polys, &smol_ylops, &helper)
     }
 
     /// Returns the list of connected cells starting from `pos`, delimited by `edges`
@@ -944,7 +910,10 @@ impl Puzzle {
                 let cell =
                     &data["grid"][x as usize * 2 + 1][(height as usize - y as usize) * 2 - 1];
                 let pos = Pos::new(x, y);
-                let nb_of_colors: u8 = colors.len().try_into().map_err(|e| format!("Too many colors {e}"))?;
+                let nb_of_colors: u8 = colors
+                    .len()
+                    .try_into()
+                    .map_err(|e| format!("Too many colors {e}"))?;
 
                 if cell.is_null() {
                     // This is not reliable
