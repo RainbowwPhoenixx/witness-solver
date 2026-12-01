@@ -5,6 +5,7 @@ use crate::{puzzle::Puzzle, solver::BFSSolverConfig};
 mod display;
 mod puzzle;
 mod solver;
+mod poly;
 mod smolpoly;
 
 fn main() {
